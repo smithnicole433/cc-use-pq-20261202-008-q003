@@ -38,10 +38,8 @@ def evaluated(rule, alignment, left, right):
 
 
 def attachment(db, code):
-    results = {}
-    for row in db.execute("SELECT * FROM observations WHERE run=? ORDER BY specimen,side", (code,)):
-        results.setdefault(row["specimen"], {})[row["side"]] = row
-    return results
+    from . import succession
+    return succession.attachment(db, code)
 
 
 def findings(db, row):
@@ -58,7 +56,8 @@ def findings(db, row):
         decisions = [evaluated(rule_map[control], paired, left["facts"] if left else {}, right["facts"] if right else {})
                      for control in test["controls"]]
         result.append({"specimen": code, "correlation": paired,
-                       "evidence": {side: {"sequence": item["sequence"], "digest": item["digest"]} for side, item in evidence.items()},
+                       "evidence": {side: {"sequence": item["sequence"], "digest": item["digest"],
+                                           "origin": item["origin"]} for side, item in evidence.items()},
                        "controls": decisions})
     return result
 
@@ -84,6 +83,8 @@ def freeze(db, person, at, raw, audit):
         return result(db, person, at, raw, audit)
     if row["state"] != "open" or at < row["opens"]:
         stop("run_state", "该运行不能归档")
+    if reconfirm(db, row["code"]):
+        stop("reconfirm", "后续分叉证据指向接续场景，须先补测该项")
     stream = runs.stream_status(db, row["code"])
     if at < row["submitted"] and not all(x["closed"] and not x["staged"] for x in stream.values()):
         stop("stream_pending", "尚有采端未确认完整，同时未到送审截止")
@@ -101,12 +102,21 @@ def frozen_items(db, run):
     return [parse(row["payload"]) for row in rows]
 
 
+def reconfirm(db, run):
+    """已冻结的运行中，因后续分叉证据而必须重新核实的场景。"""
+    from . import succession
+    return succession.reconfirm_cases(db, run)
+
+
 def result(db, person, at, raw, audit):
     need(person, "operator", "auditor")
     shape(raw, ("run",))
     row = runs.scoped(db, person, raw["run"])
     if row["state"] != "frozen":
         stop("run_state", "尚未形成冻结的合规测试结论")
+    pending = reconfirm(db, row["code"])
+    if pending:
+        stop("reconfirm", "新证据指向分叉的接续场景须重新采集并核实：" + pending[0])
     items = frozen_items(db, row["code"])
     streams = runs.stream_status(db, row["code"])
     return {"run": row["code"], "profile": row["profile"], "digest": row["profile_digest"],

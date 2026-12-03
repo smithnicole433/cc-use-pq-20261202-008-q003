@@ -3,7 +3,7 @@
 import time
 
 from . import history, identity, journal
-from .assessment import comparison, dossier, evaluate, investigation, profiles, recognition, statements
+from .assessment import comparison, dossier, evaluate, investigation, profiles, recognition, statements, succession
 from .intake import coverage, replay, runs, streams, workload
 from .store import isolate
 from .values import Fault, canonical, hash_of, number, parse, stop
@@ -21,6 +21,11 @@ MUTATIONS = {
     "decide-recognition": recognition.decide,
     "rerun": replay.create,
     "conclude-incident": investigation.conclude,
+    "succession-plan": succession.make,
+    "succession-reserve": succession.reserve,
+    "scene-holdback": succession.holdback,
+    "port-scenes": succession.port,
+    "fork-link": succession.flag,
 }
 CALLS = MUTATIONS | {
     "view-profile": profiles.view,
@@ -46,6 +51,8 @@ CALLS = MUTATIONS | {
     "coverage-map": coverage.describe,
     "collector-manifest": coverage.transfer_manifest,
     "profile-delta": comparison.scope_delta,
+    "succession-view": succession.describe,
+    "scene-origins": succession.provenance,
 }
 
 
@@ -108,7 +115,8 @@ class Desk:
     def verify(self, proof, category="statement"):
         options = {"statement": statements.verify, "recognition": recognition.verify,
                    "dossier": dossier.dossier_check, "index": dossier.catalogue_check,
-                   "history": history.verify, "incident": investigation.verify}
+                   "history": history.verify, "incident": investigation.verify,
+                   "succession": succession.verify}
         if category not in options:
             stop("verification", "不支持的核对类别")
         with self.store.transaction() as db:

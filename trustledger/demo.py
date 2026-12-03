@@ -12,23 +12,23 @@ from .store import Store
 from .values import hash_of, key_text
 
 
-def proof_policy(changed=False):
+def proof_policy(changed=False, revision=None):
     return {
-        "family": "safe-session", "revision": 2 if changed else 1, "label": "合成会话互操作口径",
+        "family": "safe-session", "revision": revision or (2 if changed else 1), "label": "合成会话互操作口径",
         "controls": [
             {"code": "tls-floor", "field": "version", "values": ["tls13"] if changed else ["tls12", "tls13"]},
             {"code": "verify-peer", "field": "peer-trust", "values": ["verified"]},
             {"code": "confirm-name", "field": "service-name", "values": ["matched"]},
         ],
-        "scenarios": [{"code": "fresh-session", "label": "合成首次连接", "controls": [
+        "scenarios": [{"code": case, "label": "合成场景 " + case, "controls": [
             "tls-floor", "verify-peer", "confirm-name",
-        ]}],
+        ]} for case in ("fresh-session", "resumed-session")],
     }
 
 
-def observations(lab, now):
-    return {"specimen": "fresh-session", "connection": hash_of(lab + "/simulated-connection"),
-            "transcript": hash_of(lab + "/public-handshake-summary"), "at": now,
+def observations(lab, now, specimen="fresh-session"):
+    return {"specimen": specimen, "connection": hash_of(lab + "/simulated-connection/" + specimen),
+            "transcript": hash_of(lab + "/public-handshake-summary/" + specimen), "at": now,
             "facts": {"version": "tls13", "peer-trust": "verified", "service-name": "matched"}}
 
 
@@ -52,8 +52,9 @@ class Bench:
         chosen = request or "req-" + secrets.token_hex(8)
         return self.desk.apply(identity.build_request(self.keys[who], who, self.desk.at(), chosen, operation, body))
 
-    def publish(self, lab, profile, changed=False):
-        return self.ask(lab + "-auditor", "freeze-profile", {"profile": profile, "document": proof_policy(changed)})
+    def publish(self, lab, profile, changed=False, revision=None):
+        return self.ask(lab + "-auditor", "freeze-profile",
+                        {"profile": profile, "document": proof_policy(changed, revision)})
 
     def begin(self, lab, profile, run, opens=None, ends=None):
         now = self.desk.at()
@@ -85,19 +86,74 @@ def conformity(bench, directory, lab, profile, run, changed):
     observation = observations(lab, now)
     for side in ("client", "server"):
         who = lab + "-" + side
-        meta = [observation]
+        meta = [observation, observations(lab, now, "resumed-session")]
         if side == "server":
-            meta = [observation | {"facts": {"version": "tls13"}}]
+            meta = [observation | {"facts": {"version": "tls13"}}] + meta[1:]
         body = bench.signed(lab, side, manifest, meta, now)
         requests = exchange.sign_messages(list(reversed(body)), bench.keys[who], who, now)
         data = files.save_records(directory / (who + ".local.jsonl"), requests)
         receipt = exchange.import_file(bench.desk, data)
-        if receipt["accepted"] != 2 or receipt["records"][0]["result"]["result"] != "staged":
+        if receipt["accepted"] != 3 or receipt["records"][0]["result"]["result"] != "staged":
             raise RuntimeError("乱序收件回归未通过")
     result = bench.freeze(lab, run)
     if result["summary"]["result"] != "conforming":
         raise RuntimeError("双侧合成证据未通过")
     return bench.attest(lab, run)
+
+
+def continuation(bench, directory, lab, profile, run, replacement, plan):
+    """两侧闭合两个场景后出现同序冲突：隔离、接续，只把未受影响的场景带入新运行。"""
+    from .intake import messages
+    bench.publish(lab, profile, revision=3)
+    manifest = bench.begin(lab, profile, run)
+    now = bench.desk.at()
+    shared = {"connection": hash_of(lab + "/continued-connection"),
+              "transcript": hash_of(lab + "/continued-transcript")}
+    readings = [observations(lab, now, "fresh-session") | shared,
+                observations(lab, now, "resumed-session") | shared]
+    packets = {}
+    for side in ("client", "server"):
+        who = lab + "-" + side
+        packets[side] = bench.signed(lab, side, manifest, readings, now)
+        requests = exchange.sign_messages(packets[side], bench.keys[who], who, now)
+        exchange.import_file(bench.desk, files.save_records(directory / (who + "-continued.jsonl"), requests))
+    # 同一序号再收到签章正文不同的片段，整次运行被隔离。
+    who = lab + "-client"
+    changed = {"specimen": "fresh-session", "connection": shared["connection"],
+               "transcript": hash_of(lab + "/altered-transcript"), "at": now,
+               "facts": {"version": "tls13", "peer-trust": "unverified", "service-name": "matched"}}
+    conflict = messages.bundle(bench.keys[who], run, who, "client", manifest["client_epoch"],
+                               manifest["challenge"], 3, hash_of(packets["client"][-1]), item=changed)
+    if bench.ask(who, "submit-segment", conflict)["status"] != "held":
+        raise RuntimeError("同序冲突未隔离运行")
+    bench.ask(lab + "-auditor", "open-incident", {"run": run})
+    basis = bench.ask(lab + "-auditor", "review-incident", {"run": run})
+    bench.ask(lab + "-auditor", "conclude-incident", {
+        "run": run, "basis": basis["digest"], "resolve": "recommend_rerun",
+        "explanation": "同一序号出现两个签章不同的片段"})
+    preview = bench.ask(lab + "-operator", "succession-plan", {
+        "plan": plan, "original": run, "reason": "保留分叉前已闭合场景",
+        "run": {"run": replacement, "profile": profile, "title": "接续采集",
+                "client": lab + "-client", "server": lab + "-server",
+                "opens": manifest["opens"], "ends": manifest["ends"]}})
+    cases = {entry["case"]: entry["status"] for entry in preview["report"]["scenes"]}
+    if cases != {"fresh-session": "excluded", "resumed-session": "portable"}:
+        raise RuntimeError("分叉影响范围核对未通过")
+    for side in ("client", "server"):
+        bench.ask(lab + "-auditor", "succession-reserve", {
+            "plan": plan, "side": side, "basis": preview["report_digest"],
+            "decision": "carry", "cases": ["resumed-session"]})
+    ported = bench.ask(lab + "-operator", "port-scenes", {"plan": plan})
+    if ported["carried"] != ["resumed-session"]:
+        raise RuntimeError("接续带入未完成")
+    after = bench.ask(lab + "-auditor", "succession-view", {"plan": plan})
+    origins = bench.ask(lab + "-auditor", "scene-origins", {"run": replacement})
+    if after["required_new"] != ["fresh-session"]:
+        raise RuntimeError("新计划待补场景不正确")
+    if not any(entry["origin"] == "original" for entry in origins["scenes"]):
+        raise RuntimeError("审核员看不到接续来源")
+    return {"scenes": cases, "required_new": after["required_new"],
+            "carried": ported["carried"], "origins": origins["scenes"]}
 
 
 def demonstration():
@@ -111,7 +167,7 @@ def demonstration():
         left = conformity(bench, folder, "lab-east", "east-v01", "east-run", False)
         right = conformity(bench, folder, "lab-west", "west-v02", "west-run", True)
         preview = bench.ask("lab-east-auditor", "compare", {"left": left, "right": right})
-        if preview["totals"] != {"agreed": 2, "different_rule": 1}:
+        if preview["totals"] != {"agreed": 4, "different_rule": 2}:
             raise RuntimeError("不同口径的范围未被区分")
         offer = bench.ask("lab-east-auditor", "offer-recognition", {
             "recognition": "cross-recognition", "own": left, "partner": right, "expires": stamp + 100,
@@ -127,5 +183,7 @@ def demonstration():
         healthy = desk.check()
         if not prior["valid"] or prior["eligible"] or not healthy["ok"]:
             raise RuntimeError("撤回以后仍错误采信或者历史无法核验")
+        continued = continuation(bench, folder, "lab-east", "east-cont", "east-cont-1", "east-cont-2",
+                                 "continuation-one")
         return {"comparison": preview["totals"], "original": prior, "integrity": healthy["ok"],
-                "counts": healthy["counts"]}
+                "counts": healthy["counts"], "continuation": continued}

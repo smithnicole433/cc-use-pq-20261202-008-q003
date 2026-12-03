@@ -50,6 +50,8 @@ def issue(db, person, at, raw, audit):
     row = runs.scoped(db, person, raw["run"])
     if row["state"] != "frozen" or person.code == row["operator"]:
         stop("independence", "须由独立审阅人核对已冻结的材料")
+    if evaluate.reconfirm(db, row["code"]):
+        stop("reconfirm", "后续证据已把某个接续场景列入分叉范围，须局部重测后再签发")
     expected = digest(raw["findings_digest"])
     old = row_for(db, row["code"])
     if expected != hash_of(evaluate.frozen_items(db, row["code"])):

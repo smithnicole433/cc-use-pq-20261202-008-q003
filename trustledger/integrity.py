@@ -1,7 +1,7 @@
 """从原签章序段重算证据并与冻结的运行和结论比对。"""
 
 from . import continuity, evidence_chain, identity
-from .assessment import evaluate, investigation, profiles, statements
+from .assessment import evaluate, investigation, profiles, statements, succession
 from .intake import messages, runs
 from .values import Fault, ZERO, canonical, hash_of, mac, parse, same
 
@@ -21,7 +21,8 @@ def inspect(db, audit):
     if sqlite_ok and references:
         crosscheck = (evidence_chain.stored(db),) if activity["valid"] else ()
         for group in (registered(db), frozen_profiles(db), indexed_runs(db), signed(db, audit.key),
-                      continuity.decisions(db, audit.key), continuity.replacements(db), investigation.checked(db, audit.key), alternatives(db)) + crosscheck:
+                      continuity.decisions(db, audit.key), continuity.replacements(db), investigation.checked(db, audit.key),
+                      succession.checked(db, audit.key), alternatives(db)) + crosscheck:
             try:
                 for item in group:
                     if len(findings) >= 80:
@@ -104,7 +105,26 @@ def reconstruct(db, run, side, version):
     facts = {}
     rows = db.execute("SELECT * FROM segments WHERE run=? AND side=? ORDER BY sequence", (code, side))
     for saved in rows:
-        raw = {"body": parse(saved["body"]), "proof": saved["proof"]}
+        body = parse(saved["body"])
+        if "ported" in body:
+            # 接续碎片由 succession.checked 核对来源与签章。仍沿用的接续碎片
+            # 照常参与顺序与投影；已按场景撤回的碎片只保留来龙去脉，不再
+            # 进入观察投影，也不影响之后序段的连续水位。
+            if closed or saved["sequence"] != continuous or body["previous"] != tip:
+                yield finding("segment", code, "ported_order", side=side, sequence=saved["sequence"])
+            if saved["state"] == "accepted":
+                item = body["observation"]
+                if item["specimen"] in facts:
+                    yield finding("observation", code, "duplicate", side=side, sequence=saved["sequence"])
+                facts[item["specimen"]] = (saved["sequence"], hash_of(item), canonical(item),
+                                           item["connection"], item["at"])
+                latest = item["at"]
+            elif saved["state"] != "quarantined":
+                yield finding("segment", code, "state", side=side, sequence=saved["sequence"])
+            # 已按场景撤回的接续碎片保留序位与签章，但不进入观察投影。
+            continuous, tip, closed = saved["sequence"] + 1, saved["digest"], False
+            continue
+        raw = {"body": body, "proof": saved["proof"]}
         meta = messages.parse_bundle(raw)["body"]
         seq = saved["sequence"]
         taken = messages.stamp(meta)

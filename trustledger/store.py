@@ -79,6 +79,35 @@ CREATE TABLE withdrawals(
  run TEXT PRIMARY KEY REFERENCES attestations(run), at INTEGER NOT NULL, reviewer TEXT NOT NULL REFERENCES principals(code),
  cause TEXT NOT NULL
 );
+CREATE TABLE succession_plans(
+ code TEXT PRIMARY KEY, original TEXT NOT NULL UNIQUE REFERENCES runs(code),
+ replacement TEXT NOT NULL UNIQUE REFERENCES runs(code), operator TEXT NOT NULL REFERENCES principals(code),
+ created INTEGER NOT NULL, report BLOB NOT NULL, report_digest TEXT NOT NULL, proof TEXT NOT NULL
+);
+CREATE TABLE reserve_decisions(
+ plan TEXT NOT NULL REFERENCES succession_plans(code), original TEXT NOT NULL REFERENCES runs(code),
+ side TEXT NOT NULL, lab TEXT NOT NULL REFERENCES labs(code), auditor TEXT NOT NULL REFERENCES principals(code),
+ decided INTEGER NOT NULL, carry INTEGER NOT NULL, basis BLOB NOT NULL, receipt BLOB NOT NULL, proof TEXT NOT NULL,
+ PRIMARY KEY(plan,original,side)
+);
+CREATE TABLE ported_scenes(
+ plan TEXT NOT NULL REFERENCES succession_plans(code), original TEXT NOT NULL REFERENCES runs(code),
+ specimen TEXT NOT NULL, side TEXT NOT NULL, lab TEXT NOT NULL REFERENCES labs(code),
+ source_sequence INTEGER NOT NULL, source_digest TEXT NOT NULL,
+ body BLOB NOT NULL, proof BLOB NOT NULL, carried INTEGER NOT NULL, segment_digest TEXT NOT NULL,
+ sequence INTEGER NOT NULL, PRIMARY KEY(plan,original,specimen,side)
+);
+CREATE TABLE scene_holdbacks(
+ plan TEXT NOT NULL REFERENCES succession_plans(code), original TEXT NOT NULL REFERENCES runs(code),
+ specimen TEXT NOT NULL, side TEXT NOT NULL, lab TEXT NOT NULL REFERENCES labs(code),
+ auditor TEXT NOT NULL REFERENCES principals(code), at INTEGER NOT NULL, reason TEXT NOT NULL,
+ basis TEXT NOT NULL, receipt BLOB NOT NULL, proof TEXT NOT NULL,
+ PRIMARY KEY(plan,original,specimen,side)
+);
+CREATE TABLE fork_links(
+ run TEXT NOT NULL REFERENCES runs(code), specimen TEXT NOT NULL, at INTEGER NOT NULL,
+ evidence TEXT NOT NULL, PRIMARY KEY(run,specimen)
+);
 CREATE TABLE incidents_access(
  run TEXT NOT NULL REFERENCES runs(code), auditor TEXT NOT NULL REFERENCES principals(code),
  opened INTEGER NOT NULL, PRIMARY KEY(run,auditor)

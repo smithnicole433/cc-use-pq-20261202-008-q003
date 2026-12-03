@@ -62,7 +62,8 @@ def commands_for_ledger(ops):
         if name in {"apply", "import"}:
             use.add_argument("--output", type=Path)
     verify = choices.add_parser("verify")
-    verify.add_argument("category", choices=("statement", "recognition", "dossier", "index", "history", "incident"))
+    verify.add_argument("category", choices=("statement", "recognition", "dossier", "index", "history", "incident",
+                                              "succession"))
     verify.add_argument("document", type=Path)
     for name in ("backup", "verify-backup", "certify-backup"):
         snap = choices.add_parser(name)

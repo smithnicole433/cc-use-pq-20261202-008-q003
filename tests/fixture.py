@@ -45,15 +45,16 @@ class Bench(unittest.TestCase):
             fn(*args)
         self.assertEqual(result.exception.code, code)
 
-    def profile(self, lab, code, changed=False):
+    def profile(self, lab, code, changed=False, scenarios=("s01",), controls=None, revision=None):
         document = {
-            "family": "session-family", "revision": 2 if changed else 1, "label": "合成互通口径",
-            "controls": [
+            "family": "session-family", "revision": revision or (2 if changed else 1), "label": "合成互通口径",
+            "controls": controls or [
                 {"code": "tls", "field": "version", "values": ["tls13"]},
                 {"code": "trust", "field": "peer-trust", "values": ["verified"]},
                 {"code": "name", "field": "service-name", "values": ["matched"]},
             ],
-            "scenarios": [{"code": "s01", "label": "首次握手", "controls": ["tls", "trust", "name"]}],
+            "scenarios": [{"code": case, "label": "合成场景 " + case,
+                           "controls": ["tls", "trust", "name"]} for case in scenarios],
         }
         return self.ask(lab + "-auditor", "freeze-profile", {"profile": code, "document": document})
 
@@ -64,22 +65,37 @@ class Bench(unittest.TestCase):
             "opens": self.now, "ends": self.now + 100,
         })
 
-    def observation(self, lab, at=None, version="tls13", trust="verified"):
-        return {"specimen": "s01", "connection": hash_of(lab + "-connection"),
-                "transcript": hash_of(lab + "-transcript"), "at": self.now if at is None else at,
-                "facts": {"version": version, "peer-trust": trust, "service-name": "matched"}}
+    def observation(self, lab, at=None, version="tls13", trust="verified", specimen="s01",
+                    connection=None, transcript=None, facts=None):
+        return {"specimen": specimen,
+                "connection": connection or hash_of(lab + "-connection-" + specimen),
+                "transcript": transcript or hash_of(lab + "-transcript-" + specimen),
+                "at": self.now if at is None else at,
+                "facts": facts or {"version": version, "peer-trust": trust, "service-name": "matched"}}
 
     def run_row(self, code):
         with self.db.transaction() as db:
             return db.execute("SELECT * FROM runs WHERE code=?", (code,)).fetchone()
 
-    def submit(self, lab, side, run, facts=None, sequence=1, previous=None, trust="verified"):
+    def final(self, lab, side, run, sequence, previous, at=None):
         row = self.run_row(run)
         actor = lab + "-" + side
-        item = self.observation(lab, trust=trust if facts is None else facts)
+        body = {"format": 1, "run": run, "sensor": actor, "side": side, "epoch": row[side + "_epoch"],
+                "challenge": row["challenge"], "sequence": sequence, "previous": previous,
+                "final": self.now if at is None else at}
+        packet = {"body": body, "proof": mac(self.keys[actor], body, "segment")}
+        return self.desk.apply(identity.build_request(self.keys[actor], actor, self.now,
+            f"final-{side}-{sequence}-{run}", "submit-segment", packet))
+
+    def submit(self, lab, side, run, facts=None, sequence=1, previous=None, trust="verified",
+               specimen="s01", connection=None, transcript=None, item=None):
+        row = self.run_row(run)
+        actor = lab + "-" + side
+        item = item or self.observation(lab, trust=trust if facts is None else facts,
+                                        specimen=specimen, connection=connection, transcript=transcript)
         body = {"format": 1, "run": run, "sensor": actor, "side": side, "epoch": row[side + "_epoch"],
                 "challenge": row["challenge"], "sequence": sequence, "previous": previous or "0" * 64,
                 "observation": item}
         packet = {"body": body, "proof": mac(self.keys[actor], body, "segment")}
         return self.desk.apply(identity.build_request(self.keys[actor], actor, self.now,
-            f"submit-{side}-{sequence}-{run}", "submit-segment", packet))
+            f"submit-{side}-{sequence}-{run}-{specimen}", "submit-segment", packet))

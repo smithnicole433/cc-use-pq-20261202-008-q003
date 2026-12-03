@@ -53,6 +53,10 @@ def check_runs(db, events):
             if not event or event[0]["at"] != row["frozen"] or event[1] != expected:
                 yield issue(row["code"], "run_frozen")
         for saved in db.execute("SELECT * FROM segments WHERE run=? AND state='accepted'", (row["code"],)):
+            if "ported" in parse(saved["body"]):
+                # 接续带入的碎片由 succession.checked 对照来源与签章，
+                # 活动记录是 scene_carried 而不是采端的 segment_accepted。
+                continue
             event = events.pop(key + ("segment_accepted", saved["side"], saved["sequence"]), None)
             if not event or event[1].get("digest") != saved["digest"] or event[0]["actor"] != row[saved["side"]]:
                 yield issue(row["code"], "segment_accepted")

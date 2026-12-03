@@ -10,7 +10,7 @@ python3 -m unittest discover -s tests -v
 python3 -m compileall -q trustledger tests
 ```
 
-演示生成两个临时实验室，将结束标记先于观察导入，按两侧证据冻结结果，再比较两个略有差异的口径。双方只确认一项共同结果。最后撤回其中一方的结论并核对旧回执、当前适用性及全库完整性，退出后清理临时数据。
+演示生成两个临时实验室，将结束标记先于观察导入，按两侧证据冻结结果，再比较两个略有差异的口径。双方只确认一项共同结果。最后撤回其中一方的结论并核对旧回执、当前适用性及全库完整性。演示随后在同一实验室的合成握手中造出分叉前两侧已闭合的场景、只有一侧的场景和同序冲突，真正办一次隔离接续，核对带入范围与待补清单，退出后清理临时数据。
 
 ## 角色与本机配置
 
@@ -26,10 +26,14 @@ python3 -m compileall -q trustledger tests
 | 运行经办人 | `start-run` 锁定所用口径及精确的采端代次，`pending` 查看缺口，`freeze-run` 形成冻结判断，`rerun` 形成有独立来源的新计划 |
 | 采端 | `collector-manifest` 取得单侧清单，`package` 生成签章 JSONL，再由 `ledger import` 逐行办理。相同片段可用新信封重新送审 |
 | 核查人 | `coverage-map` 查看已证实和待补序号，`open-incident` 受理隔离，`review-incident` 查看原始冲突摘要，`conclude-incident` 固化处理意见 |
+| 接续经办人 | `succession-plan` 从隔离运行开出新计划与新运行，`succession-view` 查看两侧确认进度和待补场景，`port-scenes` 把获准沿用的原确证带入新运行，`scene-origins` 区分原确证与新采集 |
+| 接续审阅人 | `succession-reserve` 按侧别确认接续范围，`scene-holdback` 排除单侧已带入的场景，`fork-link` 把后续查清的同源证据补列入分叉影响范围 |
 | 审阅人 | `issue-statement` 独立确认冻结摘要，`compare` 对照两家结论，`offer-recognition` 发起，`decide-recognition` 由对方选择同意范围或退回，`withdraw-statement` 撤回 |
 
 采端观察包含 `specimen`、`connection`、`at`、`transcript` 和 `facts`。两侧具有相同的会话与公开摘要标识并在允许时差内时，平台才将其配对。版本、套件、应用协议和续接方式需要两侧一致。对端信任和名称验证以客户端观察为依据，并要求同一会话存在服务器侧证据。所有规则均基于声明的合成口径，当前可用的控制项见 `assessment/profiles.py`。
 
 最终片段提供其前置摘要和结束时刻。认证通过的并发分叉会停止该次运行继续归档。重新采集产生独立运行编号与挑战，历史证据不会被替换。双方链路都完整且每项通过时，才给出整项符合；确证失败和证据不足分别标示。相同控制定义与场景编号才参与对照。部分互认可以只采信共同确认的一组控制结果。
+
+隔离之后的接续有独立的计划记录。`succession-plan` 保留原运行的分叉现场摘要、隔离结论和逐场景理由（缺少一侧、公开摘要不一致、同序冲突、目标口径不再支持等），同时建立新的运行编号、挑战和采端代次，不会把新证据塞回原运行。两侧审阅人分别用 `succession-reserve` 确认哪些场景可沿用，只有两侧都确认且未被后续证据指向的场景经 `port-scenes` 带入；带入碎片由平台签章，记录原运行的来源序号与摘要，新运行的采端从接续之后的新序号继续采集。`succession-view` 给出经办人还需补哪些场景，`scene-origins` 让审核员看到每项结论来自原确证还是新采集。`scene-holdback` 可按侧撤回个别已带入片段并要求采端重采。若后来有证据表明某接续场景实际与分叉有关，`fork-link` 只把该场景退回重测；在尚未重新采集的一侧补采完成之前，新运行的归档与签发会被拦下，其他无关场景仍可办理。原确证正文、接续签章和当时的确认记录均保留，`ledger verify succession` 与 `ledger inspect` 核对整条来龙去脉。
 
 `export-dossier`、`export-index` 和 `export-history` 生成参与机构限域导出，`ledger verify` 核对固定范围。 `ledger inspect` 从保存的序段重建证据并核对签章、索引与审计链。`ledger backup` 制作受保护的 SQLite 副本，`verify-backup` 验证文件与原检查点是否匹配。

@@ -16,6 +16,8 @@ def create(db, person, at, raw, audit):
     reason = text(raw["reason"], "重测原因")
     if db.execute("SELECT 1 FROM reruns WHERE original=?", (origin["code"],)).fetchone():
         stop("rerun_exists", "原运行已有接续重测")
+    if db.execute("SELECT 1 FROM succession_plans WHERE original=?", (origin["code"],)).fetchone():
+        stop("rerun_exists", "原运行已按接续计划办理，请在新运行上继续")
     new = runs.start(db, person, at, raw["plan"], audit)
     db.execute("INSERT INTO reruns VALUES(?,?,?,?,?)", (origin["code"], new["code"], person.code, at, reason))
     audit.record(db, at, origin["lab"], person.code, "rerun_started", origin["code"],
